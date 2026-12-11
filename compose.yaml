@@ -1,88 +1,47 @@
 services:
+  # PHP + Laravel
   app:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
-    container_name: saas_app
-    working_dir: /var/www/html
-    restart: unless-stopped
-
     volumes:
-      - ./:/var/www/html
-
+      - ./:/var/www/html              # Link the project folder into the container
+    environment:
+      COMPOSER_PROCESS_TIMEOUT: 0     # Never stop composer for taking too long (Windows is slow)
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+        condition: service_healthy    # Wait until the database is ready
 
-    networks:
-      - saas_network
-
+  # Web server: open http://localhost:8000
   nginx:
     image: nginx:stable
-    container_name: saas_nginx
-    restart: unless-stopped
-
     ports:
-      - "8080:80"
-
+      - "8000:80"
     volumes:
-      - ./:/var/www/html:ro
-      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-
+      - ./:/var/www/html
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf
     depends_on:
       - app
 
-    networks:
-      - saas_network
-
+  # Database (values come from .env)
   postgres:
     image: postgres:17
-    container_name: saas_postgres
-    restart: unless-stopped
-
     environment:
-      POSTGRES_DB: ${DB_DATABASE:-saas_central}
-      POSTGRES_USER: ${DB_USERNAME:-saas_user}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-saas_password}
-
+      POSTGRES_DB: ${DB_DATABASE}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
     ports:
-      - "127.0.0.1:5433:5432"
-
+      - "5433:5432"                   # Connect from your computer (DBeaver / pgAdmin)
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-
+      - postgres_data:/var/lib/postgresql/data   # Keep the data when the container is removed
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
       interval: 5s
-      timeout: 5s
       retries: 10
 
-    networks:
-      - saas_network
-
+  # Redis for cache and queues
   redis:
     image: redis:7-alpine
-    container_name: saas_redis
-    restart: unless-stopped
-
-    volumes:
-      - redis_data:/data
-
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-    networks:
-      - saas_network
-
-networks:
-  saas_network:
-    driver: bridge
 
 volumes:
   postgres_data:
-  redis_data:
