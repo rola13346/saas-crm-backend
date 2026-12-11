@@ -1,0 +1,27 @@
+name: Code Style (Pint)
+
+# Run on every push and every pull request
+on:
+  push:
+  pull_request:
+
+jobs:
+  pint:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Download the project code
+      - uses: actions/checkout@v5
+
+      # 2) Install PHP (same version as the Dockerfile)
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+
+      # 3) Install the project packages (Pint is one of them)
+      - run: composer install --no-interaction --prefer-dist --no-progress
+
+      # 4) Check the code style. --test only checks and fails if something is wrong; it does not change files
+      - run: vendor/bin/pint --test
