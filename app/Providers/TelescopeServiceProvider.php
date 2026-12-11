@@ -41,19 +41,19 @@ class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
         }
 
         Telescope::hideRequestParameters(['_token',
-        'password',
-        'password_confirmation',
-        'current_password',
-        'new_password',
-        'token',
-        'access_token',
-        'refresh_token',
-        'otp',
-        'secret',
-        'api_key',
-        'card_number',
-        'cvv',
-        'card_expiry']);
+            'password',
+            'password_confirmation',
+            'current_password',
+            'new_password',
+            'token',
+            'access_token',
+            'refresh_token',
+            'otp',
+            'secret',
+            'api_key',
+            'card_number',
+            'cvv',
+            'card_expiry']);
 
         Telescope::hideRequestHeaders([
             'cookie',
