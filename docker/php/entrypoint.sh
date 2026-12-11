@@ -1,26 +1,22 @@
 #!/bin/sh
-set -e
+# Runs every time the container starts and prepares the project
+
 cd /var/www/html
 
-OWNER_UID=$(stat -c %u .)
-OWNER_GID=$(stat -c %g .)
-if [ "$OWNER_UID" != "0" ]; then
-  groupmod -o -g "$OWNER_GID" laravel
-  usermod  -o -u "$OWNER_UID" laravel
-fi
+# Helper: run a command as the "laravel" user instead of root
+as_laravel() { su laravel -s /bin/sh -c "$1"; }
 
-run() { su laravel -s /bin/sh -c "$*"; }
+# 1) Create .env if it does not exist
+[ -f .env ] || as_laravel "cp .env.example .env"
 
-if [ "$1" = "php-fpm" ]; then
-  [ -f .env ] || run "cp .env.example .env"
-  [ -f vendor/autoload.php ] || run "composer install"
-  grep -q '^APP_KEY=base64' .env || run "php artisan key:generate"
-  run "php artisan migrate --force"
-  exec php-fpm
-fi
+# 2) Install the project packages
+as_laravel "composer install --no-interaction"
 
-until [ -f vendor/autoload.php ] && grep -q '^APP_KEY=base64' .env 2>/dev/null; do
-  echo "Waiting for app setup..."
-  sleep 3
-done
-exec su laravel -s /bin/sh -c "exec $*"
+# 3) Generate the app key if it is missing
+grep -q '^APP_KEY=base64' .env || as_laravel "php artisan key:generate"
+
+# 4) Create the database tables (if this fails, keep the site running)
+as_laravel "php artisan migrate --force" || echo "WARNING: migrations failed - check .env"
+
+# 5) Start PHP
+exec "$@"
