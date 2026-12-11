@@ -1,0 +1,30 @@
+name: Static Analysis (Larastan)
+
+# Run on every push and every pull request
+on:
+  push:
+  pull_request:
+
+jobs:
+  larastan:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Download the project code
+      - uses: actions/checkout@v5
+
+      # 2) Install PHP (same version as the Dockerfile)
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+
+      # 3) Install the project packages (Larastan is one of them)
+      - run: composer install --no-interaction --prefer-dist --no-progress
+
+      # 4) Larastan loads the Laravel app, so it needs a .env and an app key
+      - run: cp .env.example .env && php artisan key:generate
+
+      # 5) Look for bugs in the code
+      - run: vendor/bin/phpstan analyse --memory-limit=2G --no-progress
