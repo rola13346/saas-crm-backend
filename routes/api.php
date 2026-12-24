@@ -1,8 +1,19 @@
 <?php
 
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/user', function (Request $request) {
-    return $request->user();
-})->middleware('auth:sanctum');
+Route::domain(config('tenancy.central_domains')[0])
+    ->group(function () {
+
+        Route::get('/health', function () {
+            return response()->json([
+                'application' => 'central',
+            ]);
+        });
+
+        Route::group(
+            [],
+            base_path('app/Modules/Company/Presentation/Routes/central.php')
+        );
+
+    });

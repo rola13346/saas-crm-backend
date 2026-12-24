@@ -8,10 +8,12 @@
     "require": {
         "php": "^8.3",
         "laravel/framework": "^13.17",
+        "laravel/horizon": "^5.52",
         "laravel/sanctum": "^4.0",
         "laravel/tinker": "^3.0",
+        "spatie/laravel-model-states": "^2.14",
         "spatie/laravel-permission": "^8.5",
-        "laravel/horizon": "^5.52"
+        "stancl/tenancy": "^3.10"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",

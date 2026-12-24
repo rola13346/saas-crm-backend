@@ -40,20 +40,37 @@ class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
             return;
         }
 
-        Telescope::hideRequestParameters(['_token',
+        Telescope::hideRequestParameters([
+            '_token',
+
+            // Passwords
             'password',
             'password_confirmation',
             'current_password',
             'new_password',
+            'new_password_confirmation',
+            'password_hash',
+
+            // Company Admin
+            'admin_password',
+            'admin_password_confirmation',
+            'admin_password_hash',
+
+            // Authentication
             'token',
             'access_token',
             'refresh_token',
             'otp',
+            'verification_code',
             'secret',
             'api_key',
+            'client_secret',
+
+            // Payment
             'card_number',
             'cvv',
-            'card_expiry']);
+            'card_expiry',
+        ]);
 
         Telescope::hideRequestHeaders([
             'cookie',

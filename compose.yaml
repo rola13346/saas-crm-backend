@@ -5,14 +5,14 @@ services:
       context: .
       dockerfile: docker/php/Dockerfile
     volumes:
-      - ./:/var/www/html              # Link the project folder into the container
+      - ./:/var/www/html
     environment:
-      COMPOSER_PROCESS_TIMEOUT: 0     # Never stop composer for taking too long (Windows is slow)
+      COMPOSER_PROCESS_TIMEOUT: 0
     depends_on:
       postgres:
-        condition: service_healthy    # Wait until the database is ready
+        condition: service_healthy
 
-  # Web server: open http://localhost:8000
+  # Web Server
   nginx:
     image: nginx:stable
     ports:
@@ -23,7 +23,7 @@ services:
     depends_on:
       - app
 
-  # Database (values come from .env)
+  # PostgreSQL Database
   postgres:
     image: postgres:17
     environment:
@@ -31,17 +31,23 @@ services:
       POSTGRES_USER: ${DB_USERNAME}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
     ports:
-      - "5433:5432"                   # Connect from your computer (DBeaver / pgAdmin)
+      - "5433:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data   # Keep the data when the container is removed
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       retries: 10
 
   # Redis for cache and queues
   redis:
     image: redis:7-alpine
+
+  # Mailpit for local email testing
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"
 
 volumes:
   postgres_data:
