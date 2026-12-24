@@ -1,19 +1,35 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Modules\Company\Infrastructure\Models;
 
 use App\Modules\Company\Infrastructure\States\CompanyState;
 use App\Modules\Subscription\Infrastructure\Models\Subscription;
+use DateTimeInterface;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Spatie\ModelStates\HasStates;
 use Stancl\Tenancy\Contracts\TenantWithDatabase;
 use Stancl\Tenancy\Database\Concerns\HasDatabase;
 use Stancl\Tenancy\Database\Concerns\HasDomains;
+use Stancl\Tenancy\Database\Models\Domain;
 use Stancl\Tenancy\Database\Models\Tenant as BaseTenant;
 
+/**
+ * @property CompanyState $status
+ * @property DateTimeInterface|null $email_verified_at
+ * @property DateTimeInterface|null $registration_expires_at
+ * @property DateTimeInterface|null $terms_accepted_at
+ * @property DateTimeInterface|null $activated_at
+ * @property-read Collection<int, Domain> $domains
+ */
 class Tenant extends BaseTenant implements TenantWithDatabase
 {
-    use HasDatabase, HasDomains, HasStates;
+    use HasDatabase, HasStates;
+    use HasDomains {
+        domains as private stanclDomains;
+    }
 
     protected $table = 'tenants';
 
@@ -52,6 +68,20 @@ class Tenant extends BaseTenant implements TenantWithDatabase
         ];
     }
 
+    /**
+     * @return HasMany<Domain, $this>
+     */
+    public function domains(): HasMany
+    {
+        /** @var HasMany<Domain, $this> $relation */
+        $relation = $this->stanclDomains();
+
+        return $relation;
+    }
+
+    /**
+     * @return HasMany<Subscription, $this>
+     */
     public function subscriptions(): HasMany
     {
         return $this->hasMany(Subscription::class, 'tenant_id');
