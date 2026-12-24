@@ -59,16 +59,7 @@ final class EloquentCompanyRepository implements CompanyRepositoryInterface
             ->with('domains')
             ->find($id->value);
 
-        if ($tenant === null) {
-            return null;
-        }
-
-        $subdomain = $tenant->domains->sole()->domain;
-
-        return $this->mapper->toDomain(
-            $tenant,
-            $subdomain,
-        );
+        return $this->mapTenantToCompany($tenant);
     }
 
     public function existsBySubdomain(
@@ -81,13 +72,20 @@ final class EloquentCompanyRepository implements CompanyRepositoryInterface
             ->exists();
     }
 
-    public function findByIdForUpdate(CompanyId $id): ?Company
-    {
+    public function findByIdForUpdate(
+        CompanyId $id
+    ): ?Company {
         $tenant = Tenant::query()
             ->with('domains')
             ->lockForUpdate()
             ->find($id->value);
 
+        return $this->mapTenantToCompany($tenant);
+    }
+
+    private function mapTenantToCompany(
+        ?Tenant $tenant
+    ): ?Company {
         if ($tenant === null) {
             return null;
         }

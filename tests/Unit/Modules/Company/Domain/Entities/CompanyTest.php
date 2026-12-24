@@ -8,11 +8,19 @@ use App\Modules\Company\Domain\ValueObjects\CompanyId;
 use App\Modules\Company\Domain\ValueObjects\Email;
 use App\Modules\Company\Domain\ValueObjects\Subdomain;
 
-/*
-|--------------------------------------------------------------------------
-| Helper Functions
-|--------------------------------------------------------------------------
-*/
+// ==================================================
+// Helpers
+// ==================================================
+
+function companyTestPasswordHash(): string
+{
+    static $hash = null;
+
+    return $hash ??= password_hash(
+        'TestPassword123!',
+        PASSWORD_BCRYPT
+    );
+}
 
 function createCompanyForTest(
     bool $termsAccepted = true
@@ -28,10 +36,7 @@ function createCompanyForTest(
         subdomain: new Subdomain('test-company'),
         adminName: 'Test Admin',
         adminEmail: new Email('admin@example.com'),
-        adminPasswordHash: password_hash(
-            'TestPassword123!',
-            PASSWORD_BCRYPT
-        ),
+        adminPasswordHash: companyTestPasswordHash(),
         termsAccepted: $termsAccepted,
         registeredAt: new DateTimeImmutable(
             '2026-01-01 10:00:00',
@@ -80,667 +85,633 @@ function createFailedCompanyForTest(): Company
     return $company;
 }
 
-/*
-|--------------------------------------------------------------------------
-| Company Registration
-|--------------------------------------------------------------------------
-*/
+function createCompanyInStateForTest(
+    string $state
+): Company {
+    return match ($state) {
+        'pending' => createCompanyForTest(),
+        'verified' => createVerifiedCompanyForTest(),
+        'provisioning' => createProvisioningCompanyForTest(),
+        'active' => createActiveCompanyForTest(),
+        'failed' => createFailedCompanyForTest(),
+    };
+}
 
-describe('Company Registration', function () {
+function reconstituteCompanyForTest(
+    Company $original,
+    array $overrides = []
+): Company {
+    $data = array_replace([
+        'id' => $original->id,
+        'name' => $original->name,
+        'email' => $original->email,
+        'phone' => $original->phone,
+        'country' => $original->country,
+        'subdomain' => $original->subdomain,
+        'adminName' => $original->adminName,
+        'adminEmail' => $original->adminEmail,
+        'adminPasswordHash' => $original->adminPasswordHash(),
+        'termsAcceptedAt' => $original->termsAcceptedAt,
+        'registrationExpiresAt' => $original->registrationExpiresAt(),
+        'status' => $original->status(),
+        'emailVerifiedAt' => $original->emailVerifiedAt(),
+        'activatedAt' => $original->activatedAt(),
+    ], $overrides);
 
-    it('creates a new company with pending status', function () {
-        $company = createCompanyForTest();
+    return Company::reconstitute(...$data);
+}
 
-        expect($company->status())
-            ->toBe(CompanyStatus::PENDING);
-    });
+// ==================================================
+// Shared Datasets
+// ==================================================
 
-    it('registers a company with unverified email', function () {
-        $company = createCompanyForTest();
+dataset('invalid company verification dates', [
+    'before registration' => [
+        '-1 second',
+        'Email verification cannot occur before registration.',
+    ],
+    'exact expiration' => [
+        '+24 hours',
+        'Company registration has expired.',
+    ],
+    'after expiration' => [
+        '+24 hours +1 second',
+        'Company registration has expired.',
+    ],
+]);
 
-        expect($company->isEmailVerified())
-            ->toBeFalse();
+dataset('company lifecycle states', [
+    'pending',
+    'verified',
+    'provisioning',
+    'active',
+    'failed',
+]);
 
-        expect($company->emailVerifiedAt())
-            ->toBeNull();
-    });
+// ==================================================
+// Registration
+// ==================================================
 
-    it('registers an inactive company', function () {
-        $company = createCompanyForTest();
+it('registers a pending company with correct initial state and dates', function () {
+    $company = createCompanyForTest();
 
-        expect($company->isActive())
-            ->toBeFalse();
+    expect($company->status())
+        ->toBe(CompanyStatus::PENDING);
 
-        expect($company->activatedAt())
-            ->toBeNull();
-    });
+    expect($company->isActive())
+        ->toBeFalse();
 
-    it('rejects registration without accepting terms', function () {
-        expect(fn () => createCompanyForTest(false))
-            ->toThrow(
-                DomainException::class,
-                'Terms and conditions must be accepted.'
-            );
-    });
+    expect($company->isEmailVerified())
+        ->toBeFalse();
 
-    it('stores the terms acceptance date', function () {
-        $company = createCompanyForTest();
+    expect($company->emailVerifiedAt())
+        ->toBeNull();
 
-        expect($company->termsAcceptedAt)
-            ->toEqual(
-                new DateTimeImmutable(
-                    '2026-01-01 10:00:00',
-                    new DateTimeZone('UTC')
-                )
-            );
-    });
+    expect($company->activatedAt())
+        ->toBeNull();
 
-    it('sets registration expiration to 24 hours', function () {
-        $company = createCompanyForTest();
-
-        expect($company->registrationExpiresAt())
-            ->toEqual(
-                $company->termsAcceptedAt->modify('+24 hours')
-            );
-    });
-
-    it('stores the admin password hash during registration', function () {
-        $company = createCompanyForTest();
-
-        expect($company->adminPasswordHash())
-            ->not->toBeNull();
-
-        expect(
-            password_verify(
-                'TestPassword123!',
-                $company->adminPasswordHash()
+    expect($company->termsAcceptedAt)
+        ->toEqual(
+            new DateTimeImmutable(
+                '2026-01-01 10:00:00',
+                new DateTimeZone('UTC')
             )
-        )->toBeTrue();
-    });
+        );
 
+    expect($company->registrationExpiresAt())
+        ->toEqual(
+            $company->termsAcceptedAt->modify('+24 hours')
+        );
 });
 
-/*
-|--------------------------------------------------------------------------
-| Email Verification
-|--------------------------------------------------------------------------
-*/
-
-describe('Email Verification', function () {
-
-    it('verifies the company email', function () {
-        $company = createCompanyForTest();
-
-        $verifiedAt = $company->termsAcceptedAt
-            ->modify('+1 hour');
-
-        $company->verifyEmail($verifiedAt);
-
-        expect($company->isEmailVerified())
-            ->toBeTrue();
-
-        expect($company->emailVerifiedAt())
-            ->toEqual($verifiedAt);
-    });
-
-    it('keeps the company pending after email verification', function () {
-        $company = createVerifiedCompanyForTest();
-
-        expect($company->status())
-            ->toBe(CompanyStatus::PENDING);
-
-        expect($company->isActive())
-            ->toBeFalse();
-    });
-
-    it('rejects email verification after registration expires', function () {
-        $company = createCompanyForTest();
-
-        $verifiedAt = $company->registrationExpiresAt()
-            ->modify('+1 hour');
-
-        expect(fn () => $company->verifyEmail($verifiedAt))
-            ->toThrow(
-                DomainException::class,
-                'Company registration has expired.'
-            );
-
-        expect($company->isEmailVerified())
-            ->toBeFalse();
-    });
-
-    it('rejects email verification exactly at expiration', function () {
-        $company = createCompanyForTest();
-
-        expect(
-            fn () => $company->verifyEmail(
-                $company->registrationExpiresAt()
-            )
-        )->toThrow(
+it('rejects registration without accepting terms', function () {
+    expect(fn () => createCompanyForTest(false))
+        ->toThrow(
             DomainException::class,
-            'Company registration has expired.'
+            'Terms and conditions must be accepted.'
         );
-    });
+});
 
-    it('allows verification one second before expiration', function () {
-        $company = createCompanyForTest();
+it('stores the supplied admin password hash', function () {
+    $company = createCompanyForTest();
 
-        $company->verifyEmail(
-            $company->registrationExpiresAt()
-                ->modify('-1 second')
-        );
+    expect($company->adminPasswordHash())
+        ->toBe(companyTestPasswordHash());
 
-        expect($company->isEmailVerified())
-            ->toBeTrue();
-    });
+    expect(password_verify(
+        'TestPassword123!',
+        $company->adminPasswordHash()
+    ))->toBeTrue();
+});
 
-    it('preserves the original verification date when verified twice', function () {
-        $company = createCompanyForTest();
+// ==================================================
+// Email Verification
+// ==================================================
 
-        $firstVerification = $company->termsAcceptedAt
-            ->modify('+1 hour');
+it('verifies a company within the allowed registration period', function (
+    string $offset
+) {
+    $company = createCompanyForTest();
 
-        $secondVerification = $company->termsAcceptedAt
-            ->modify('+2 hours');
+    $verifiedAt = $company->termsAcceptedAt
+        ->modify($offset);
 
-        $company->verifyEmail($firstVerification);
+    $company->verifyEmail($verifiedAt);
 
-        $company->verifyEmail($secondVerification);
+    expect($company->isEmailVerified())
+        ->toBeTrue();
 
-        expect($company->emailVerifiedAt())
-            ->toEqual($firstVerification);
-    });
+    expect($company->emailVerifiedAt())
+        ->toEqual($verifiedAt);
 
-    it('does not change verification date after expiration if already verified', function () {
-        $company = createVerifiedCompanyForTest();
+    expect($company->status())
+        ->toBe(CompanyStatus::PENDING);
 
-        $originalVerification = $company->emailVerifiedAt();
+    expect($company->isActive())
+        ->toBeFalse();
+})->with([
+    'at registration' => ['+0 seconds'],
+    'during registration period' => ['+1 hour'],
+    'immediately before expiration' => ['+24 hours -1 second'],
+]);
 
-        $company->verifyEmail(
-            $company->registrationExpiresAt()
-                ->modify('+1 hour')
-        );
+it('rejects verification outside the allowed registration period', function (
+    string $offset,
+    string $message
+) {
+    $company = createCompanyForTest();
 
-        expect($company->emailVerifiedAt())
-            ->toEqual($originalVerification);
-    });
+    $verifiedAt = $company->termsAcceptedAt
+        ->modify($offset);
 
-    it('rejects verification for an unverified non-pending company', function (
-        CompanyStatus $status
-    ) {
-        $original = createCompanyForTest();
+    expect(fn () => $company->verifyEmail($verifiedAt))
+        ->toThrow(DomainException::class, $message);
 
-        $company = Company::reconstitute(
-            id: $original->id,
-            name: $original->name,
-            email: $original->email,
-            phone: $original->phone,
-            country: $original->country,
-            subdomain: $original->subdomain,
-            adminName: $original->adminName,
-            adminEmail: $original->adminEmail,
-            adminPasswordHash: $original->adminPasswordHash(),
-            termsAcceptedAt: $original->termsAcceptedAt,
-            registrationExpiresAt: $original->registrationExpiresAt(),
-            status: $status,
-            emailVerifiedAt: null,
-            activatedAt: null,
-        );
+    expect($company->isEmailVerified())
+        ->toBeFalse();
 
-        expect(
-            fn () => $company->verifyEmail(
-                $company->termsAcceptedAt->modify('+1 hour')
-            )
-        )->toThrow(
+    expect($company->emailVerifiedAt())
+        ->toBeNull();
+})->with('invalid company verification dates');
+
+it('preserves the original verification date when verification is repeated', function (
+    string $offset
+) {
+    $company = createVerifiedCompanyForTest();
+
+    $originalVerifiedAt = $company->emailVerifiedAt();
+
+    $company->verifyEmail(
+        $company->termsAcceptedAt->modify($offset)
+    );
+
+    expect($company->emailVerifiedAt())
+        ->toEqual($originalVerifiedAt);
+})->with([
+    'before expiration' => ['+2 hours'],
+    'after expiration' => ['+25 hours'],
+]);
+
+// ==================================================
+// Provisioning
+// ==================================================
+
+it('starts provisioning for a verified company', function () {
+    $company = createVerifiedCompanyForTest();
+
+    $originalHash = $company->adminPasswordHash();
+
+    $company->startProvisioning();
+
+    expect($company->status())
+        ->toBe(CompanyStatus::PROVISIONING);
+
+    expect($company->isActive())
+        ->toBeFalse();
+
+    expect($company->activatedAt())
+        ->toBeNull();
+
+    expect($company->adminPasswordHash())
+        ->toBe($originalHash);
+});
+
+it('rejects provisioning before email verification', function () {
+    $company = createCompanyForTest();
+
+    expect(fn () => $company->startProvisioning())
+        ->toThrow(
             DomainException::class,
-            'Company email cannot be verified.'
+            'Company email must be verified first.'
         );
-    })->with([
-        CompanyStatus::ACTIVE,
-        CompanyStatus::FAILED,
-        CompanyStatus::PROVISIONING,
-    ]);
 
+    expect($company->status())
+        ->toBe(CompanyStatus::PENDING);
 });
 
-/*
-|--------------------------------------------------------------------------
-| Tenant Database Provisioning
-|--------------------------------------------------------------------------
-*/
+it('rejects provisioning from an invalid state', function (
+    string $state
+) {
+    $company = createCompanyInStateForTest($state);
 
-describe('Tenant Provisioning', function () {
+    $originalStatus = $company->status();
 
-    it('rejects provisioning before email verification', function () {
-        $company = createCompanyForTest();
-
-        expect(fn () => $company->startProvisioning())
-            ->toThrow(
-                DomainException::class,
-                'Company email must be verified first.'
-            );
-
-        expect($company->status())
-            ->toBe(CompanyStatus::PENDING);
-    });
-
-    it('starts provisioning after email verification', function () {
-        $company = createVerifiedCompanyForTest();
-
-        $company->startProvisioning();
-
-        expect($company->status())
-            ->toBe(CompanyStatus::PROVISIONING);
-    });
-
-    it('does not activate a company during provisioning', function () {
-        $company = createProvisioningCompanyForTest();
-
-        expect($company->isActive())
-            ->toBeFalse();
-
-        expect($company->activatedAt())
-            ->toBeNull();
-    });
-
-    it('rejects starting provisioning twice', function () {
-        $company = createProvisioningCompanyForTest();
-
-        expect(fn () => $company->startProvisioning())
-            ->toThrow(
-                DomainException::class,
-                'Company cannot start provisioning.'
-            );
-    });
-
-    it('rejects provisioning for an active company', function () {
-        $company = createActiveCompanyForTest();
-
-        expect(fn () => $company->startProvisioning())
-            ->toThrow(
-                DomainException::class,
-                'Company cannot start provisioning.'
-            );
-    });
-
-    it('allows retrying failed provisioning', function () {
-        $company = createFailedCompanyForTest();
-
-        $company->startProvisioning();
-
-        expect($company->status())
-            ->toBe(CompanyStatus::PROVISIONING);
-    });
-
-    it('preserves the admin password hash during provisioning', function () {
-        $company = createVerifiedCompanyForTest();
-
-        $originalHash = $company->adminPasswordHash();
-
-        $company->startProvisioning();
-
-        expect($company->adminPasswordHash())
-            ->toBe($originalHash);
-    });
-
-});
-
-/*
-|--------------------------------------------------------------------------
-| Company Activation
-|--------------------------------------------------------------------------
-*/
-
-describe('Company Activation', function () {
-
-    it('activates a provisioning company', function () {
-        $company = createProvisioningCompanyForTest();
-
-        $activatedAt = $company->termsAcceptedAt
-            ->modify('+2 hours');
-
-        $company->activate($activatedAt);
-
-        expect($company->status())
-            ->toBe(CompanyStatus::ACTIVE);
-
-        expect($company->isActive())
-            ->toBeTrue();
-
-        expect($company->activatedAt())
-            ->toEqual($activatedAt);
-    });
-
-    it('rejects activation of a pending company', function () {
-        $company = createCompanyForTest();
-
-        expect(
-            fn () => $company->activate(
-                $company->termsAcceptedAt->modify('+2 hours')
-            )
-        )->toThrow(
+    expect(fn () => $company->startProvisioning())
+        ->toThrow(
             DomainException::class,
-            'Company cannot be activated.'
+            'Company cannot start provisioning.'
         );
-    });
 
-    it('rejects activation of a verified company before provisioning', function () {
-        $company = createVerifiedCompanyForTest();
+    expect($company->status())
+        ->toBe($originalStatus);
+})->with([
+    'provisioning',
+    'active',
+]);
 
-        expect(
-            fn () => $company->activate(
-                $company->termsAcceptedAt->modify('+2 hours')
-            )
-        )->toThrow(
+// ==================================================
+// Provisioning Failure and Retry
+// ==================================================
+
+it('marks provisioning as failed and preserves required registration data', function () {
+    $company = createProvisioningCompanyForTest();
+
+    $originalHash = $company->adminPasswordHash();
+    $verifiedAt = $company->emailVerifiedAt();
+
+    $company->markAsFailed();
+
+    expect($company->status())
+        ->toBe(CompanyStatus::FAILED);
+
+    expect($company->isActive())
+        ->toBeFalse();
+
+    expect($company->activatedAt())
+        ->toBeNull();
+
+    expect($company->isEmailVerified())
+        ->toBeTrue();
+
+    expect($company->emailVerifiedAt())
+        ->toEqual($verifiedAt);
+
+    expect($company->adminPasswordHash())
+        ->toBe($originalHash);
+});
+
+it('rejects marking a company as failed from an invalid state', function (
+    string $state
+) {
+    $company = createCompanyInStateForTest($state);
+
+    $originalStatus = $company->status();
+
+    expect(fn () => $company->markAsFailed())
+        ->toThrow(
             DomainException::class,
-            'Company cannot be activated.'
+            'Company cannot be marked as failed.'
         );
-    });
 
-    it('rejects activation of a failed company', function () {
-        $company = createFailedCompanyForTest();
+    expect($company->status())
+        ->toBe($originalStatus);
+})->with([
+    'pending',
+    'active',
+    'failed',
+]);
 
-        expect(
-            fn () => $company->activate(
-                $company->termsAcceptedAt->modify('+2 hours')
-            )
-        )->toThrow(
+it('allows failed provisioning to be retried and completed', function () {
+    $company = createFailedCompanyForTest();
+
+    $company->startProvisioning();
+
+    expect($company->status())
+        ->toBe(CompanyStatus::PROVISIONING);
+
+    $company->activate(
+        $company->termsAcceptedAt->modify('+3 hours')
+    );
+
+    expect($company->status())
+        ->toBe(CompanyStatus::ACTIVE);
+
+    expect($company->isActive())
+        ->toBeTrue();
+
+    expect($company->adminPasswordHash())
+        ->toBeNull();
+});
+
+// ==================================================
+// Activation
+// ==================================================
+
+it('activates a provisioning company and clears the admin password hash', function (
+    string $offset
+) {
+    $company = createProvisioningCompanyForTest();
+
+    $verifiedAt = $company->emailVerifiedAt();
+
+    $activatedAt = $company->termsAcceptedAt
+        ->modify($offset);
+
+    expect($company->adminPasswordHash())
+        ->not->toBeNull();
+
+    $company->activate($activatedAt);
+
+    expect($company->status())
+        ->toBe(CompanyStatus::ACTIVE);
+
+    expect($company->isActive())
+        ->toBeTrue();
+
+    expect($company->activatedAt())
+        ->toEqual($activatedAt);
+
+    expect($company->adminPasswordHash())
+        ->toBeNull();
+
+    expect($company->isEmailVerified())
+        ->toBeTrue();
+
+    expect($company->emailVerifiedAt())
+        ->toEqual($verifiedAt);
+})->with([
+    'at verification time' => ['+1 hour'],
+    'after verification' => ['+2 hours'],
+    'after registration expiration' => ['+25 hours'],
+]);
+
+it('rejects activation from an invalid company state', function (
+    string $state
+) {
+    $company = createCompanyInStateForTest($state);
+
+    $originalStatus = $company->status();
+
+    expect(fn () => $company->activate(
+        $company->termsAcceptedAt->modify('+3 hours')
+    ))->toThrow(
+        DomainException::class,
+        'Company cannot be activated.'
+    );
+
+    expect($company->status())
+        ->toBe($originalStatus);
+})->with([
+    'pending',
+    'verified',
+    'active',
+    'failed',
+]);
+
+it('rejects activation before email verification date', function () {
+    $company = createProvisioningCompanyForTest();
+
+    $originalHash = $company->adminPasswordHash();
+
+    $activatedAt = $company->emailVerifiedAt()
+        ->modify('-1 second');
+
+    expect(fn () => $company->activate($activatedAt))
+        ->toThrow(
             DomainException::class,
-            'Company cannot be activated.'
-        );
-    });
-
-    it('rejects activating an already active company', function () {
-        $company = createActiveCompanyForTest();
-
-        expect(
-            fn () => $company->activate(
-                $company->termsAcceptedAt->modify('+3 hours')
-            )
-        )->toThrow(
-            DomainException::class,
-            'Company cannot be activated.'
-        );
-    });
-
-    it('removes the admin password hash after activation', function () {
-        $company = createProvisioningCompanyForTest();
-
-        expect($company->adminPasswordHash())
-            ->not->toBeNull();
-
-        $company->activate(
-            $company->termsAcceptedAt->modify('+2 hours')
+            'Company activation cannot occur before email verification.'
         );
 
-        expect($company->adminPasswordHash())
-            ->toBeNull();
-    });
+    expect($company->status())
+        ->toBe(CompanyStatus::PROVISIONING);
 
-    it('preserves email verification after activation', function () {
-        $company = createProvisioningCompanyForTest();
+    expect($company->activatedAt())
+        ->toBeNull();
 
-        $verifiedAt = $company->emailVerifiedAt();
-
-        $company->activate(
-            $company->termsAcceptedAt->modify('+2 hours')
-        );
-
-        expect($company->isEmailVerified())
-            ->toBeTrue();
-
-        expect($company->emailVerifiedAt())
-            ->toEqual($verifiedAt);
-    });
-
+    expect($company->adminPasswordHash())
+        ->toBe($originalHash);
 });
 
-/*
-|--------------------------------------------------------------------------
-| Provisioning Failure
-|--------------------------------------------------------------------------
-*/
+// ==================================================
+// Resend Verification Email
+// ==================================================
 
-describe('Provisioning Failure', function () {
+it('validates whether verification email can be resent', function (
+    string $state,
+    string $offset,
+    bool $expected
+) {
+    $company = createCompanyInStateForTest($state);
 
-    it('marks a provisioning company as failed', function () {
-        $company = createProvisioningCompanyForTest();
+    $now = $company->registrationExpiresAt()
+        ->modify($offset);
 
-        $company->markAsFailed();
+    expect($company->canResendVerificationEmail($now))
+        ->toBe($expected);
+})->with([
+    'pending and not expired' => [
+        'pending', '-23 hours', true,
+    ],
+    'immediately before expiration' => [
+        'pending', '-1 second', true,
+    ],
+    'exact expiration' => [
+        'pending', '+0 seconds', false,
+    ],
+    'after expiration' => [
+        'pending', '+1 second', false,
+    ],
+    'already verified' => [
+        'verified', '-22 hours', false,
+    ],
+    'provisioning company' => [
+        'provisioning', '-22 hours', false,
+    ],
+    'active company' => [
+        'active', '-21 hours', false,
+    ],
+    'failed company' => [
+        'failed', '-22 hours', false,
+    ],
+]);
 
-        expect($company->status())
-            ->toBe(CompanyStatus::FAILED);
+// ==================================================
+// Valid Reconstitution
+// ==================================================
 
-        expect($company->isActive())
-            ->toBeFalse();
-    });
+it('restores every company property and lifecycle state correctly', function (
+    string $state
+) {
+    $original = createCompanyInStateForTest($state);
 
-    it('rejects marking a pending company as failed', function () {
-        $company = createCompanyForTest();
+    $company = reconstituteCompanyForTest($original);
 
-        expect(fn () => $company->markAsFailed())
-            ->toThrow(
-                DomainException::class,
-                'Company cannot be marked as failed.'
-            );
-    });
+    expect($company->id)
+        ->toEqual($original->id);
 
-    it('rejects marking an active company as failed', function () {
-        $company = createActiveCompanyForTest();
+    expect($company->name)
+        ->toBe($original->name);
 
-        expect(fn () => $company->markAsFailed())
-            ->toThrow(
-                DomainException::class,
-                'Company cannot be marked as failed.'
-            );
-    });
+    expect($company->email)
+        ->toEqual($original->email);
 
-    it('rejects marking an already failed company as failed', function () {
-        $company = createFailedCompanyForTest();
+    expect($company->phone)
+        ->toBe($original->phone);
 
-        expect(fn () => $company->markAsFailed())
-            ->toThrow(
-                DomainException::class,
-                'Company cannot be marked as failed.'
-            );
-    });
+    expect($company->country)
+        ->toBe($original->country);
 
-    it('preserves the admin password hash after failure', function () {
-        $company = createProvisioningCompanyForTest();
+    expect($company->subdomain)
+        ->toEqual($original->subdomain);
 
-        $originalHash = $company->adminPasswordHash();
+    expect($company->adminName)
+        ->toBe($original->adminName);
 
-        $company->markAsFailed();
+    expect($company->adminEmail)
+        ->toEqual($original->adminEmail);
 
-        expect($company->adminPasswordHash())
-            ->toBe($originalHash);
-    });
+    expect($company->status())
+        ->toBe($original->status());
 
-    it('preserves email verification after failure', function () {
-        $company = createFailedCompanyForTest();
+    expect($company->termsAcceptedAt)
+        ->toEqual($original->termsAcceptedAt);
 
-        expect($company->isEmailVerified())
-            ->toBeTrue();
-    });
+    expect($company->registrationExpiresAt())
+        ->toEqual($original->registrationExpiresAt());
 
-    it('activates a company after retrying failed provisioning', function () {
-        $company = createFailedCompanyForTest();
+    expect($company->emailVerifiedAt())
+        ->toEqual($original->emailVerifiedAt());
 
-        $company->startProvisioning();
+    expect($company->activatedAt())
+        ->toEqual($original->activatedAt());
 
-        $company->activate(
-            $company->termsAcceptedAt->modify('+3 hours')
-        );
+    expect($company->adminPasswordHash())
+        ->toBe($original->adminPasswordHash());
 
-        expect($company->status())
-            ->toBe(CompanyStatus::ACTIVE);
+    expect($company->isActive())
+        ->toBe($original->isActive());
 
-        expect($company->adminPasswordHash())
-            ->toBeNull();
-    });
+    expect($company->isEmailVerified())
+        ->toBe($original->isEmailVerified());
+})->with('company lifecycle states');
 
+// ==================================================
+// Invalid Reconstitution / Domain Invariants
+// ==================================================
+
+it('rejects restoring a non-pending company without verified email', function (
+    CompanyStatus $status
+) {
+    $original = createCompanyForTest();
+
+    expect(fn () => reconstituteCompanyForTest(
+        $original,
+        ['status' => $status]
+    ))->toThrow(
+        DomainException::class,
+        'Company email must be verified first.'
+    );
+})->with([
+    CompanyStatus::PROVISIONING,
+    CompanyStatus::FAILED,
+    CompanyStatus::ACTIVE,
+]);
+
+it('rejects restoring an active company without activation date', function () {
+    $original = createActiveCompanyForTest();
+
+    expect(fn () => reconstituteCompanyForTest(
+        $original,
+        ['activatedAt' => null]
+    ))->toThrow(
+        DomainException::class,
+        'Active company must have an activation date.'
+    );
 });
 
-/*
-|--------------------------------------------------------------------------
-| Resend Verification Email
-|--------------------------------------------------------------------------
-*/
+it('rejects restoring an active company with admin password hash', function () {
+    $original = createActiveCompanyForTest();
 
-describe('Resend Verification Email', function () {
-
-    it('allows resending verification email for a pending unverified company', function () {
-        $company = createCompanyForTest();
-
-        $now = $company->termsAcceptedAt->modify('+1 hour');
-
-        expect($company->canResendVerificationEmail($now))
-            ->toBeTrue();
-    });
-
-    it('rejects resending verification email after verification', function () {
-        $company = createVerifiedCompanyForTest();
-
-        $now = $company->termsAcceptedAt->modify('+2 hours');
-
-        expect($company->canResendVerificationEmail($now))
-            ->toBeFalse();
-    });
-
-    it('rejects resending verification email after expiration', function () {
-        $company = createCompanyForTest();
-
-        $now = $company->registrationExpiresAt()
-            ->modify('+1 second');
-
-        expect($company->canResendVerificationEmail($now))
-            ->toBeFalse();
-    });
-
-    it('rejects resending verification email exactly at expiration', function () {
-        $company = createCompanyForTest();
-
-        expect(
-            $company->canResendVerificationEmail(
-                $company->registrationExpiresAt()
-            )
-        )->toBeFalse();
-    });
-
-    it('allows resending verification email one second before expiration', function () {
-        $company = createCompanyForTest();
-
-        $now = $company->registrationExpiresAt()
-            ->modify('-1 second');
-
-        expect($company->canResendVerificationEmail($now))
-            ->toBeTrue();
-    });
-
-    it('rejects resending verification email during provisioning', function () {
-        $company = createProvisioningCompanyForTest();
-
-        $now = $company->termsAcceptedAt->modify('+2 hours');
-
-        expect($company->canResendVerificationEmail($now))
-            ->toBeFalse();
-    });
-
-    it('rejects resending verification email for an active company', function () {
-        $company = createActiveCompanyForTest();
-
-        $now = $company->termsAcceptedAt->modify('+3 hours');
-
-        expect($company->canResendVerificationEmail($now))
-            ->toBeFalse();
-    });
-
-    it('rejects resending verification email for a failed company', function () {
-        $company = createFailedCompanyForTest();
-
-        $now = $company->termsAcceptedAt->modify('+2 hours');
-
-        expect($company->canResendVerificationEmail($now))
-            ->toBeFalse();
-    });
-
+    expect(fn () => reconstituteCompanyForTest(
+        $original,
+        ['adminPasswordHash' => companyTestPasswordHash()]
+    ))->toThrow(
+        DomainException::class,
+        'Active company cannot retain admin password hash.'
+    );
 });
 
-/*
-|--------------------------------------------------------------------------
-| Company Reconstitution
-|--------------------------------------------------------------------------
-*/
+it('rejects restoring a non-active company with an activation date', function (
+    CompanyStatus $status
+) {
+    $original = createVerifiedCompanyForTest();
 
-describe('Company Reconstitution', function () {
+    expect(fn () => reconstituteCompanyForTest(
+        $original,
+        [
+            'status' => $status,
+            'activatedAt' => $original->termsAcceptedAt
+                ->modify('+2 hours'),
+        ]
+    ))->toThrow(
+        DomainException::class,
+        'Non-active company cannot have an activation date.'
+    );
+})->with([
+    CompanyStatus::PENDING,
+    CompanyStatus::PROVISIONING,
+    CompanyStatus::FAILED,
+]);
 
-    it('restores company data and state correctly', function (
-        string $state
-    ) {
-        $original = match ($state) {
-            'pending' => createCompanyForTest(),
-            'verified' => createVerifiedCompanyForTest(),
-            'provisioning' => createProvisioningCompanyForTest(),
-            'active' => createActiveCompanyForTest(),
-            'failed' => createFailedCompanyForTest(),
-        };
+it('rejects restoring a company activated before email verification', function () {
+    $original = createActiveCompanyForTest();
 
-        $company = Company::reconstitute(
-            id: $original->id,
-            name: $original->name,
-            email: $original->email,
-            phone: $original->phone,
-            country: $original->country,
-            subdomain: $original->subdomain,
-            adminName: $original->adminName,
-            adminEmail: $original->adminEmail,
-            adminPasswordHash: $original->adminPasswordHash(),
-            termsAcceptedAt: $original->termsAcceptedAt,
-            registrationExpiresAt: $original->registrationExpiresAt(),
-            status: $original->status(),
-            emailVerifiedAt: $original->emailVerifiedAt(),
-            activatedAt: $original->activatedAt(),
-        );
-
-        expect($company->id)->toEqual($original->id);
-        expect($company->name)->toBe($original->name);
-        expect($company->email)->toEqual($original->email);
-        expect($company->phone)->toBe($original->phone);
-        expect($company->country)->toBe($original->country);
-        expect($company->subdomain)->toEqual($original->subdomain);
-        expect($company->adminName)->toBe($original->adminName);
-        expect($company->adminEmail)->toEqual($original->adminEmail);
-
-        expect($company->status())
-            ->toBe($original->status());
-
-        expect($company->termsAcceptedAt)
-            ->toEqual($original->termsAcceptedAt);
-
-        expect($company->registrationExpiresAt())
-            ->toEqual($original->registrationExpiresAt());
-
-        expect($company->emailVerifiedAt())
-            ->toEqual($original->emailVerifiedAt());
-
-        expect($company->activatedAt())
-            ->toEqual($original->activatedAt());
-
-        expect($company->adminPasswordHash())
-            ->toBe($original->adminPasswordHash());
-
-        expect($company->isActive())
-            ->toBe($original->isActive());
-
-        expect($company->isEmailVerified())
-            ->toBe($original->isEmailVerified());
-
-    })->with([
-        'pending',
-        'verified',
-        'provisioning',
-        'active',
-        'failed',
-    ]);
-
+    expect(fn () => reconstituteCompanyForTest(
+        $original,
+        [
+            'activatedAt' => $original->emailVerifiedAt()
+                ->modify('-1 second'),
+        ]
+    ))->toThrow(
+        DomainException::class,
+        'Company activation cannot occur before email verification.'
+    );
 });
+
+it('rejects restoring a company with an invalid email verification date', function (
+    string $offset,
+    string $message
+) {
+    $original = createCompanyForTest();
+
+    expect(fn () => reconstituteCompanyForTest(
+        $original,
+        [
+            'emailVerifiedAt' => $original->termsAcceptedAt
+                ->modify($offset),
+        ]
+    ))->toThrow(
+        DomainException::class,
+        $message
+    );
+})->with('invalid company verification dates');
+
+it('rejects restoring a company with an invalid registration expiration date', function (
+    string $offset
+) {
+    $original = createCompanyForTest();
+
+    expect(fn () => reconstituteCompanyForTest(
+        $original,
+        [
+            'registrationExpiresAt' => $original->termsAcceptedAt
+                ->modify($offset),
+        ]
+    ))->toThrow(
+        DomainException::class,
+        'Invalid registration expiration date.'
+    );
+})->with([
+    'before registration' => ['-1 second'],
+    'equal to registration' => ['+0 seconds'],
+]);

@@ -2,38 +2,61 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\Company\Infrastructure\Mail;
+namespace App\Modules\Company\Application\UseCases;
 
-use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldBeEncrypted;
-use Illuminate\Mail\Mailable;
-use Illuminate\Mail\Mailables\Content;
-use Illuminate\Mail\Mailables\Envelope;
-use SensitiveParameter;
+use App\Modules\Company\Application\Contracts\CentralTransactionManagerInterface;
+use App\Modules\Company\Domain\Repositories\CompanyRepositoryInterface;
+use App\Modules\Company\Domain\ValueObjects\CompanyId;
+use DateTimeImmutable;
+use DateTimeZone;
+use DomainException;
 
-final class CompanyVerificationMail extends Mailable implements ShouldBeEncrypted
+final class VerifyCompanyEmail
 {
-    use Queueable;
-
     public function __construct(
-        #[SensitiveParameter]
-        private readonly string $verificationUrl,
+        private readonly CompanyRepositoryInterface $repository,
+        private readonly CentralTransactionManagerInterface $transactionManager,
     ) {}
 
-    public function envelope(): Envelope
-    {
-        return new Envelope(
-            subject: 'Verify your company email',
-        );
-    }
+    public function execute(
+        CompanyId $companyId,
+        string $emailHash,
+    ): void {
+        $this->transactionManager->run(
+            function () use ($companyId, $emailHash): void {
+                $company = $this->repository
+                    ->findByIdForUpdate($companyId);
 
-    public function content(): Content
-    {
-        return new Content(
-            view: 'company::emails.verify-email',
-            with: [
-                'verificationUrl' => $this->verificationUrl,
-            ],
+                if ($company === null) {
+                    throw new DomainException(
+                        'Company not found.'
+                    );
+                }
+
+                $expectedHash = hash(
+                    'sha256',
+                    $company->adminEmail->value
+                );
+
+                if (! hash_equals($expectedHash, $emailHash)) {
+                    throw new DomainException(
+                        'Invalid verification request.'
+                    );
+                }
+
+                if ($company->isEmailVerified()) {
+                    return;
+                }
+
+                $company->verifyEmail(
+                    new DateTimeImmutable(
+                        'now',
+                        new DateTimeZone('UTC')
+                    )
+                );
+
+                $this->repository->save($company);
+            }
         );
     }
 }

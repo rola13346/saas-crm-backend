@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Company\Infrastructure\Mail;
 
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use SensitiveParameter;
 
-final class CompanyVerificationMail extends Mailable
+final class CompanyVerificationMail extends Mailable implements ShouldBeEncrypted
 {
     use Queueable;
 

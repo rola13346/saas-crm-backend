@@ -1,4 +1,3 @@
-
 <?php
 
 declare(strict_types=1);
@@ -103,9 +102,7 @@ final class Company
         );
 
         $company->status = $status;
-
         $company->emailVerifiedAt = $emailVerifiedAt;
-
         $company->activatedAt = $activatedAt;
 
         $company->ensureValidState();
@@ -128,17 +125,7 @@ final class Company
             );
         }
 
-        if ($verifiedAt < $this->termsAcceptedAt) {
-            throw new DomainException(
-                'Email verification cannot occur before registration.'
-            );
-        }
-
-        if ($verifiedAt >= $this->registrationExpiresAt) {
-            throw new DomainException(
-                'Company registration has expired.'
-            );
-        }
+        $this->ensureValidVerificationDate($verifiedAt);
 
         $this->emailVerifiedAt = $verifiedAt;
     }
@@ -172,22 +159,10 @@ final class Company
             );
         }
 
-        if ($this->emailVerifiedAt === null) {
-            throw new DomainException(
-                'Company email must be verified first.'
-            );
-        }
-
-        if ($activatedAt < $this->emailVerifiedAt) {
-            throw new DomainException(
-                'Company activation cannot occur before email verification.'
-            );
-        }
+        $this->ensureValidActivationDate($activatedAt);
 
         $this->status = CompanyStatus::ACTIVE;
-
         $this->activatedAt = $activatedAt;
-
         $this->adminPasswordHash = null;
     }
 
@@ -251,6 +226,38 @@ final class Company
 
     // Domain Invariants
 
+    private function ensureValidVerificationDate(
+        DateTimeImmutable $verifiedAt
+    ): void {
+        if ($verifiedAt < $this->termsAcceptedAt) {
+            throw new DomainException(
+                'Email verification cannot occur before registration.'
+            );
+        }
+
+        if ($verifiedAt >= $this->registrationExpiresAt) {
+            throw new DomainException(
+                'Company registration has expired.'
+            );
+        }
+    }
+
+    private function ensureValidActivationDate(
+        DateTimeImmutable $activatedAt
+    ): void {
+        if ($this->emailVerifiedAt === null) {
+            throw new DomainException(
+                'Company email must be verified first.'
+            );
+        }
+
+        if ($activatedAt < $this->emailVerifiedAt) {
+            throw new DomainException(
+                'Company activation cannot occur before email verification.'
+            );
+        }
+    }
+
     private function ensureValidState(): void
     {
         if (
@@ -263,17 +270,9 @@ final class Company
         }
 
         if ($this->emailVerifiedAt !== null) {
-            if ($this->emailVerifiedAt < $this->termsAcceptedAt) {
-                throw new DomainException(
-                    'Email verification cannot occur before registration.'
-                );
-            }
-
-            if ($this->emailVerifiedAt >= $this->registrationExpiresAt) {
-                throw new DomainException(
-                    'Company registration has expired.'
-                );
-            }
+            $this->ensureValidVerificationDate(
+                $this->emailVerifiedAt
+            );
         }
 
         if (
@@ -302,11 +301,9 @@ final class Company
                 );
             }
 
-            if ($this->activatedAt < $this->emailVerifiedAt) {
-                throw new DomainException(
-                    'Company activation cannot occur before email verification.'
-                );
-            }
+            $this->ensureValidActivationDate(
+                $this->activatedAt
+            );
         } elseif ($this->activatedAt !== null) {
             throw new DomainException(
                 'Non-active company cannot have an activation date.'
